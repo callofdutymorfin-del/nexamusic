@@ -211,10 +211,10 @@ export function MiniIsland({
               zIndex: alwaysOnTop ? 55 : 30,
             }
       }
-      className={`mmd-glass border border-white/18 bg-[#080d16]/88 text-left shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none ${
+      className={`mmd-glass overflow-hidden border border-white/18 bg-[#080d16]/88 text-left shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-[width,max-height,border-radius,padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none ${
         isExpanded
-          ? 'w-[404px] max-w-[calc(100vw-24px)] rounded-[28px] p-4'
-          : 'w-[288px] max-w-[calc(100vw-24px)] rounded-full px-3 py-2'
+          ? 'max-h-[260px] w-[404px] max-w-[calc(100vw-24px)] rounded-[28px] p-4'
+          : 'max-h-[52px] w-[288px] max-w-[calc(100vw-24px)] rounded-[24px] px-3 py-2'
       } ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
     >
       {/* Collapsed Capsule View */}
