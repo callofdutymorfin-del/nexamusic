@@ -60,6 +60,9 @@ export function MiniIsland({
   onSwitchToMini,
   onExpandToFull,
 }: MiniIslandProps) {
+  const desktopBridge = getDesktopBridge();
+  const isElectron = desktopBridge.isElectron;
+
   const islandRef = useRef<HTMLElement | null>(null);
   const [isHovered, setIsHovered] = useState(false);
   const [isPinnedExpanded, setIsPinnedExpanded] = useState(false);
@@ -78,12 +81,8 @@ export function MiniIsland({
   const isExpanded = isHovered || isPinnedExpanded;
   const progressPercent = toPercentage(currentTime, track.duration);
 
-  // Sync Mini Island expand/collapse bounds to Electron native window when running on desktop
   useEffect(() => {
-    void getDesktopBridge().resizeMiniIsland(isExpanded);
-  }, [isExpanded]);
-
-  useEffect(() => {
+    if (isElectron) return;
     const onResize = () => {
       setPosition((prev) => {
         if (!prev || !islandRef.current) return prev;
@@ -100,10 +99,10 @@ export function MiniIsland({
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, []);
+  }, [isElectron]);
 
   useEffect(() => {
-    if (!isDragging) return;
+    if (!isDragging || isElectron) return;
     const onPointerMove = (e: PointerEvent) => {
       const origin = dragOriginRef.current;
       const el = islandRef.current;
@@ -134,9 +133,10 @@ export function MiniIsland({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [isDragging]);
+  }, [isDragging, isElectron]);
 
   const handleDragStart = (e: ReactPointerEvent<HTMLElement>) => {
+    if (isElectron) return;
     if ((e.target as HTMLElement).closest('button, input')) return;
     const el = islandRef.current;
     if (!el) return;
@@ -161,9 +161,11 @@ export function MiniIsland({
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       onPointerDown={handleDragStart}
-      onDoubleClick={() => setPosition(null)}
+      onDoubleClick={() => {
+        if (!isElectron) setPosition(null);
+      }}
       style={
-        position
+        !isElectron && position
           ? {
               position: 'fixed',
               left: `${position.x}px`,
@@ -172,13 +174,15 @@ export function MiniIsland({
             }
           : {
               position: 'fixed',
-              top: '20px',
+              top: isElectron ? '10px' : '20px',
               left: '50%',
               transform: 'translateX(-50%)',
               zIndex: alwaysOnTop ? 55 : 30,
             }
       }
-      className={`mmd-glass border border-white/18 bg-[#080d16]/82 text-left shadow-[0_24px_75px_rgba(0,0,0,0.78)] transition-[width,border-radius,padding,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none ${
+      className={`mmd-glass ${
+        isElectron ? 'electron-drag-region' : ''
+      } border border-white/18 bg-[#080d16]/88 text-left shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none ${
         isExpanded
           ? 'w-[404px] max-w-[calc(100vw-24px)] rounded-[28px] p-4'
           : 'w-[288px] max-w-[calc(100vw-24px)] rounded-full px-3 py-2'
@@ -187,14 +191,7 @@ export function MiniIsland({
       {/* Collapsed Capsule View */}
       {!isExpanded ? (
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => {
-              if (!didDragRef.current) setIsPinnedExpanded(true);
-            }}
-            aria-label={`Expand Mini Island for ${track.title}`}
-            className="flex min-w-0 flex-1 items-center gap-3 text-left focus-visible:outline-2 focus-visible:outline-white/70"
-          >
+          <div className="flex min-w-0 flex-1 items-center gap-3 text-left">
             <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
               <AlbumArtwork track={track} showTypography={false} />
             </div>
@@ -206,7 +203,7 @@ export function MiniIsland({
                 {track.artist}
               </p>
             </div>
-          </button>
+          </div>
 
           <div className="flex shrink-0 items-center gap-2 pr-1">
             <EqualizerIcon
@@ -228,7 +225,7 @@ export function MiniIsland({
               </span>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="electron-no-drag flex items-center gap-1">
               <button
                 type="button"
                 onClick={onToggleAlwaysOnTop}
@@ -296,7 +293,7 @@ export function MiniIsland({
               onClick={onToggleLike}
               aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
               aria-pressed={isLiked}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"
+              className="electron-no-drag flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"
             >
               <Heart
                 className="h-4 w-4"
@@ -309,7 +306,7 @@ export function MiniIsland({
           </div>
 
           {/* Interactive Progress Scrub Bar */}
-          <div>
+          <div className="electron-no-drag">
             <div className="relative flex h-4 items-center">
               <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                 <div
@@ -338,7 +335,7 @@ export function MiniIsland({
           </div>
 
           {/* Playback Controls Row */}
-          <div className="flex items-center justify-between">
+          <div className="electron-no-drag flex items-center justify-between">
             <button
               type="button"
               onClick={onToggleMute}
