@@ -91,6 +91,13 @@ interface PersistedState {
   settings: PlayerSettings;
 }
 
+interface NativeAudioPayload {
+  name: string;
+  mimeType: string;
+  lastModified: number;
+  data: Uint8Array;
+}
+
 function loadPersistedState(): Partial<PersistedState> {
   try {
     const raw =
@@ -257,6 +264,14 @@ export default function App() {
     : signaturePalette.accentGlowRgba;
 
   const desktopBridge = useMemo(() => getDesktopBridge(), []);
+  const isFloatingMode = windowMode === 'mini' || windowMode === 'island';
+
+  // Keep html/body transparent in Mini & Island modes so no rectangular box appears
+  useEffect(() => {
+    const bg = isFloatingMode && desktopBridge.isElectron ? 'transparent' : '#070b10';
+    document.documentElement.style.background = bg;
+    document.body.style.background = bg;
+  }, [isFloatingMode, desktopBridge.isElectron]);
 
   // Apply Glass Blur Intensity live in real time across the entire interface via CSS custom property
   useEffect(() => {
@@ -762,6 +777,42 @@ export default function App() {
     }
   }, []);
 
+  // Auto-import & play audio files opened via Windows "Open With" or double-click
+  useEffect(() => {
+    const nexaApi = (
+      window as unknown as {
+        nexaElectron?: {
+          consumePendingFiles?: () => Promise<NativeAudioPayload[]>;
+          onOpenAudioFiles?: (
+            cb: (files: NativeAudioPayload[]) => void
+          ) => () => void;
+        };
+      }
+    ).nexaElectron;
+
+    if (!nexaApi) return;
+
+    const handleNativeFiles = (payloads: NativeAudioPayload[]) => {
+      if (!Array.isArray(payloads) || payloads.length === 0) return;
+      const files = payloads.map(
+        (item) =>
+          new File([item.data], item.name, {
+            type: item.mimeType || 'audio/mpeg',
+            lastModified: item.lastModified || Date.now(),
+          })
+      );
+      void handleImportFiles(files);
+    };
+
+    if (typeof nexaApi.consumePendingFiles === 'function') {
+      void nexaApi.consumePendingFiles().then(handleNativeFiles);
+    }
+
+    if (typeof nexaApi.onOpenAudioFiles === 'function') {
+      return nexaApi.onOpenAudioFiles(handleNativeFiles);
+    }
+  }, [handleImportFiles]);
+
   const handleDeleteLocalTrack = useCallback((trackId: string) => {
     void deleteLocalTrackFromDb(trackId);
     void deleteCoverOverrideFromDb(trackId);
@@ -969,24 +1020,46 @@ export default function App() {
     settings.ambientMotion && settings.ambientSpeed !== 'static';
 
   const showSidebar = windowMode === 'full';
-  const showTopRightChrome = windowMode !== 'fullscreen';
+  const showTopRightChrome = windowMode === 'full';
 
   return (
     <div
-      className="relative flex h-screen w-screen overflow-hidden bg-[#070b10] text-white"
+      className={`relative flex h-screen w-screen overflow-hidden text-white ${
+        isFloatingMode && desktopBridge.isElectron
+          ? 'bg-transparent'
+          : 'bg-[#070b10]'
+      }`}
       data-playing={isPlaying ? 'true' : 'false'}
       data-track-id={currentTrack.id}
       data-window-mode={windowMode}
       data-desktop-runtime={desktopBridge.runtimeName}
     >
-      {/* Full-screen artwork-reactive blurred background + live intensity/speed controls */}
-      <AmbientBackground
-        currentTrack={currentTrack}
-        ambientIntensity={settings.ambientIntensity}
-        ambientSpeed={settings.ambientSpeed}
-        liveAmbient={isLiveAmbient}
-        isFullscreen={windowMode === 'fullscreen'}
-      />
+      {/* Top draggable titlebar strip for frameless Windows desktop movement */}
+      {windowMode === 'full' && (
+        <div
+          className="fixed top-0 right-0 left-0 z-20 h-12"
+          style={{ ['WebkitAppRegion' as string]: 'drag' }}
+        />
+      )}
+
+      {/* Subtle top drag handle for Mini Player & Dynamic Island */}
+      {isFloatingMode && (
+        <div
+          className="fixed top-0 right-10 left-10 z-40 h-3 cursor-grab"
+          style={{ ['WebkitAppRegion' as string]: 'drag' }}
+        />
+      )}
+
+      {/* Full-screen artwork-reactive blurred background (hidden in floating Mini/Island modes) */}
+      {!(isFloatingMode && desktopBridge.isElectron) && (
+        <AmbientBackground
+          currentTrack={currentTrack}
+          ambientIntensity={settings.ambientIntensity}
+          ambientSpeed={settings.ambientSpeed}
+          liveAmbient={isLiveAmbient}
+          isFullscreen={windowMode === 'fullscreen'}
+        />
+      )}
 
       {/* Narrow Glass Left Sidebar (hidden in Mini, Island, and Fullscreen modes) */}
       {showSidebar && (
@@ -1059,7 +1132,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Right Floating Minimal Controls (hidden in Fullscreen Now Playing) */}
+      {/* Top-Right Floating Minimal Controls (only in Full mode) */}
       {showTopRightChrome && (
         <TopRightControls
           accentColor={activeAccent}
@@ -1139,7 +1212,11 @@ export default function App() {
         </main>
       ) : windowMode === 'island' ? (
         /* === MODE 3: FLOATING MINI ISLAND === */
-        <main className="relative z-10 flex h-full w-full flex-1 flex-col items-center justify-center px-6 text-center">
+        <main
+          className={`relative z-10 flex h-full w-full flex-1 flex-col items-center justify-center text-center ${
+            desktopBridge.isElectron ? 'p-0' : 'px-6'
+          }`}
+        >
           <MiniIsland
             track={currentTrack}
             accentColor={activeAccent}
@@ -1165,22 +1242,28 @@ export default function App() {
             onExpandToFull={() => handleSetWindowMode('full')}
           />
 
-          <div className="pointer-events-auto mt-10 flex flex-col items-center gap-3">
-            <p className="text-xs font-medium tracking-[0.16em] text-white/45 uppercase">
-              Mini Island Active · Hover, click, or drag capsule above
-            </p>
-            <button
-              type="button"
-              onClick={() => handleSetWindowMode('full')}
-              className="mmd-glass rounded-full border border-white/15 bg-black/30 px-4 py-2 text-xs font-semibold text-white/80 transition-colors hover:bg-white/15 hover:text-white"
-            >
-              Return to Full Player
-            </button>
-          </div>
+          {!desktopBridge.isElectron && (
+            <div className="pointer-events-auto mt-10 flex flex-col items-center gap-3">
+              <p className="text-xs font-medium tracking-[0.16em] text-white/45 uppercase">
+                Mini Island Active · Hover, click, or drag capsule above
+              </p>
+              <button
+                type="button"
+                onClick={() => handleSetWindowMode('full')}
+                className="mmd-glass rounded-full border border-white/15 bg-black/30 px-4 py-2 text-xs font-semibold text-white/80 transition-colors hover:bg-white/15 hover:text-white"
+              >
+                Return to Full Player
+              </button>
+            </div>
+          )}
         </main>
       ) : windowMode === 'mini' ? (
         /* === MODE 2: COMPACT MINI PLAYER === */
-        <main className="relative z-10 flex h-full w-full flex-1 flex-col items-center justify-center p-6">
+        <main
+          className={`relative z-10 flex h-full w-full flex-1 flex-col items-center justify-center ${
+            desktopBridge.isElectron ? 'p-0' : 'p-6'
+          }`}
+        >
           <MiniPlayerCard
             track={currentTrack}
             accentColor={activeAccent}
