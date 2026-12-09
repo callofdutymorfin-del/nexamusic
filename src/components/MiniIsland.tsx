@@ -76,6 +76,8 @@ export function MiniIsland({
     pointerY: number;
     startX: number;
     startY: number;
+    lastScreenX: number;
+    lastScreenY: number;
   } | null>(null);
 
   const isExpanded = isHovered || isPinnedExpanded;
@@ -102,11 +104,32 @@ export function MiniIsland({
   }, [isElectron]);
 
   useEffect(() => {
-    if (!isDragging || isElectron) return;
+    if (!isDragging) return;
     const onPointerMove = (e: PointerEvent) => {
       const origin = dragOriginRef.current;
+      if (!origin) return;
+
+      if (isElectron) {
+        const dx = e.screenX - origin.lastScreenX;
+        const dy = e.screenY - origin.lastScreenY;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+          didDragRef.current = true;
+          origin.lastScreenX = e.screenX;
+          origin.lastScreenY = e.screenY;
+          const api = (
+            window as unknown as {
+              nexaElectron?: {
+                moveWindowBy?: (x: number, y: number) => Promise<void>;
+              };
+            }
+          ).nexaElectron;
+          void api?.moveWindowBy?.(dx, dy);
+        }
+        return;
+      }
+
       const el = islandRef.current;
-      if (!origin || !el) return;
+      if (!el) return;
       const dx = e.clientX - origin.pointerX;
       const dy = e.clientY - origin.pointerY;
       if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
@@ -123,10 +146,12 @@ export function MiniIsland({
       );
       setPosition(next);
     };
+
     const onPointerUp = () => {
       setIsDragging(false);
       dragOriginRef.current = null;
     };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     return () => {
@@ -136,8 +161,8 @@ export function MiniIsland({
   }, [isDragging, isElectron]);
 
   const handleDragStart = (e: ReactPointerEvent<HTMLElement>) => {
-    if (isElectron) return;
-    if ((e.target as HTMLElement).closest('button, input')) return;
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, input, a')) return;
     const el = islandRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -147,8 +172,12 @@ export function MiniIsland({
       pointerY: e.clientY,
       startX: position ? position.x : rect.left,
       startY: position ? position.y : rect.top,
+      lastScreenX: e.screenX,
+      lastScreenY: e.screenY,
     };
-    setPosition({ x: rect.left, y: rect.top });
+    if (!isElectron) {
+      setPosition({ x: rect.left, y: rect.top });
+    }
     setIsDragging(true);
   };
 
@@ -159,7 +188,9 @@ export function MiniIsland({
       data-testid="mini-island"
       data-expanded={isExpanded ? 'true' : 'false'}
       onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
+      onMouseLeave={() => {
+        if (!isDragging) setIsHovered(false);
+      }}
       onPointerDown={handleDragStart}
       onDoubleClick={() => {
         if (!isElectron) setPosition(null);
@@ -180,9 +211,7 @@ export function MiniIsland({
               zIndex: alwaysOnTop ? 55 : 30,
             }
       }
-      className={`mmd-glass ${
-        isElectron ? 'electron-drag-region' : ''
-      } border border-white/18 bg-[#080d16]/88 text-left shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none ${
+      className={`mmd-glass border border-white/18 bg-[#080d16]/88 text-left shadow-[0_18px_48px_rgba(0,0,0,0.65)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] select-none ${
         isExpanded
           ? 'w-[404px] max-w-[calc(100vw-24px)] rounded-[28px] p-4'
           : 'w-[288px] max-w-[calc(100vw-24px)] rounded-full px-3 py-2'
@@ -190,7 +219,12 @@ export function MiniIsland({
     >
       {/* Collapsed Capsule View */}
       {!isExpanded ? (
-        <div className="flex items-center gap-3">
+        <div
+          onClick={() => {
+            if (!didDragRef.current) setIsPinnedExpanded(true);
+          }}
+          className="flex items-center gap-3"
+        >
           <div className="flex min-w-0 flex-1 items-center gap-3 text-left">
             <div className="h-8 w-8 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
               <AlbumArtwork track={track} showTypography={false} />
@@ -225,7 +259,7 @@ export function MiniIsland({
               </span>
             </div>
 
-            <div className="electron-no-drag flex items-center gap-1">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={onToggleAlwaysOnTop}
@@ -293,7 +327,7 @@ export function MiniIsland({
               onClick={onToggleLike}
               aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
               aria-pressed={isLiked}
-              className="electron-no-drag flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"
             >
               <Heart
                 className="h-4 w-4"
@@ -306,7 +340,7 @@ export function MiniIsland({
           </div>
 
           {/* Interactive Progress Scrub Bar */}
-          <div className="electron-no-drag">
+          <div>
             <div className="relative flex h-4 items-center">
               <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
                 <div
@@ -335,7 +369,7 @@ export function MiniIsland({
           </div>
 
           {/* Playback Controls Row */}
-          <div className="electron-no-drag flex items-center justify-between">
+          <div className="flex items-center justify-between">
             <button
               type="button"
               onClick={onToggleMute}
