@@ -9,6 +9,7 @@ const {
   screen,
   Tray,
 } = require('electron');
+const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
@@ -36,6 +37,59 @@ let currentTrayState = {
   windowMode: 'full',
 };
 let lastFullBounds = null;
+let pendingOpenPaths = [];
+
+function extractAudioPathsFromArgv(argv) {
+  if (!Array.isArray(argv)) return [];
+  const results = [];
+  for (const arg of argv) {
+    if (typeof arg !== 'string' || arg.startsWith('-')) continue;
+    const ext = path.extname(arg).toLowerCase();
+    if (SUPPORTED_EXTENSIONS[ext] && fsSync.existsSync(arg)) {
+      results.push(arg);
+    }
+  }
+  return results;
+}
+
+async function readAudioFilesFromPaths(filePaths) {
+  const files = [];
+  for (const filePath of filePaths.slice(0, MAX_SCAN_FILES)) {
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeType = SUPPORTED_EXTENSIONS[ext];
+    if (!mimeType) continue;
+    try {
+      const stat = await fs.stat(filePath);
+      if (stat.size <= 0 || stat.size > MAX_AUDIO_FILE_BYTES) continue;
+      const buf = await fs.readFile(filePath);
+      files.push({
+        name: path.basename(filePath),
+        relativePath: path.basename(filePath),
+        mimeType,
+        size: stat.size,
+        lastModified: stat.mtimeMs,
+        data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+      });
+    } catch {
+      // Skip unreadable file
+    }
+  }
+  return files;
+}
+
+async function sendOpenFilesToRenderer(filePaths) {
+  if (!filePaths || filePaths.length === 0) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    pendingOpenPaths.push(...filePaths);
+    return;
+  }
+  const files = await readAudioFilesFromPaths(filePaths);
+  if (files.length > 0 && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('mmd:open-audio-files', files);
+  }
+}
+
+pendingOpenPaths = extractAudioPathsFromArgv(process.argv);
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
@@ -57,6 +111,10 @@ function emitWindowState() {
 }
 
 function createTrayIcon() {
+  const icoPath = path.join(__dirname, '../build/icon.ico');
+  if (fsSync.existsSync(icoPath)) {
+    return nativeImage.createFromPath(icoPath).resize({ width: 20, height: 20 });
+  }
   const svg = [
     '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">',
     '<circle cx="16" cy="16" r="14.5" fill="#070b10" stroke="#30e88d" stroke-width="2.2"/>',
@@ -172,8 +230,8 @@ function applyNativeWindowMode(mode, options) {
 
   if (mode === 'mini') {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
-    const width = 392;
-    const height = 248;
+    const width = 410;
+    const height = 264;
     const x = workArea.x + workArea.width - width - 24;
     const y = workArea.y + workArea.height - height - 24;
     mainWindow.setMinimumSize(360, 224);
@@ -187,8 +245,8 @@ function applyNativeWindowMode(mode, options) {
   if (mode === 'island') {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
     const expanded = Boolean(options?.islandExpanded);
-    const width = expanded ? 436 : 316;
-    const height = expanded ? 268 : 76;
+    const width = expanded ? 450 : 340;
+    const height = expanded ? 280 : 92;
     const x = workArea.x + Math.round((workArea.width - width) / 2);
     const y = workArea.y + 18;
     mainWindow.setMinimumSize(288, 64);
@@ -219,8 +277,8 @@ function resizeMiniIslandWindow(expanded) {
   if (!mainWindow || mainWindow.isDestroyed() || currentMode !== 'island') return;
   const bounds = mainWindow.getBounds();
   const { workArea } = screen.getDisplayMatching(bounds);
-  const targetWidth = expanded ? 436 : 316;
-  const targetHeight = expanded ? 268 : 76;
+  const targetWidth = expanded ? 450 : 340;
+  const targetHeight = expanded ? 280 : 92;
   const centerX = bounds.x + bounds.width / 2;
   const clampedX = Math.max(
     workArea.x + 12,
@@ -290,6 +348,13 @@ function registerGlobalMediaKeys() {
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle('mmd:consume-pending-files', async () => {
+    if (pendingOpenPaths.length === 0) return [];
+    const pathsToRead = [...pendingOpenPaths];
+    pendingOpenPaths = [];
+    return readAudioFilesFromPaths(pathsToRead);
+  });
+
   ipcMain.handle('mmd:window-minimize', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
   });
@@ -404,33 +469,13 @@ function registerIpcHandlers() {
     if (result.canceled || result.filePaths.length === 0) {
       return { canceled: true, files: [] };
     }
-    const files = [];
-    for (const filePath of result.filePaths.slice(0, MAX_SCAN_FILES)) {
-      const ext = path.extname(filePath).toLowerCase();
-      const mimeType = SUPPORTED_EXTENSIONS[ext];
-      if (!mimeType) continue;
-      try {
-        const stat = await fs.stat(filePath);
-        if (stat.size <= 0 || stat.size > MAX_AUDIO_FILE_BYTES) continue;
-        const buf = await fs.readFile(filePath);
-        files.push({
-          name: path.basename(filePath),
-          relativePath: path.basename(filePath),
-          mimeType,
-          size: stat.size,
-          lastModified: stat.mtimeMs,
-          data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
-        });
-      } catch {
-        // Skip unreadable file
-      }
-    }
+    const files = await readAudioFilesFromPaths(result.filePaths);
     return { canceled: false, files };
   });
 }
 
 function createMainWindow() {
-  const isWindows = process.platform === 'win32';
+  const icoPath = path.join(__dirname, '../build/icon.ico');
   mainWindow = new BrowserWindow({
     title: 'NEXA MUSIC',
     width: 1200,
@@ -438,11 +483,12 @@ function createMainWindow() {
     minWidth: 920,
     minHeight: 620,
     frame: false,
-    titleBarStyle: 'hidden',
-    backgroundColor: '#070b10',
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
     show: false,
     autoHideMenuBar: true,
-    ...(isWindows ? { backgroundMaterial: 'mica' } : {}),
+    ...(fsSync.existsSync(icoPath) ? { icon: icoPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -478,8 +524,12 @@ function createMainWindow() {
   }
 }
 
-app.on('second-instance', () => {
+app.on('second-instance', (_event, commandLine) => {
   showAndFocusWindow();
+  const paths = extractAudioPathsFromArgv(commandLine);
+  if (paths.length > 0) {
+    void sendOpenFilesToRenderer(paths);
+  }
 });
 
 app.whenReady().then(() => {
