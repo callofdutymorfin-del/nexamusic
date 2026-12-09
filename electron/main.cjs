@@ -244,11 +244,10 @@ function applyNativeWindowMode(mode, options) {
 
   if (mode === 'island') {
     if (mainWindow.isMaximized()) mainWindow.unmaximize();
-    const expanded = Boolean(options?.islandExpanded);
-    const width = expanded ? 450 : 340;
-    const height = expanded ? 280 : 92;
+    const width = 460;
+    const height = 290;
     const x = workArea.x + Math.round((workArea.width - width) / 2);
-    const y = workArea.y + 18;
+    const y = workArea.y + 12;
     mainWindow.setMinimumSize(288, 64);
     mainWindow.setResizable(false);
     mainWindow.setBounds({ x, y, width, height }, true);
