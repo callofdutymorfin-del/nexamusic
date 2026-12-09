@@ -37,6 +37,15 @@ const nexaElectronApi = {
     return () => ipcRenderer.removeListener('mmd:window-state', wrapped);
   },
 
+  // Open With / Double-click audio files from Windows
+  consumePendingFiles: () => ipcRenderer.invoke('mmd:consume-pending-files'),
+
+  onOpenAudioFiles: (listener) => {
+    const wrapped = (_event, files) => listener(files);
+    ipcRenderer.on('mmd:open-audio-files', wrapped);
+    return () => ipcRenderer.removeListener('mmd:open-audio-files', wrapped);
+  },
+
   // Native Windows folder/file pickers
   pickMusicFolder: () => ipcRenderer.invoke('mmd:pick-music-folder'),
   pickMusicFiles: () => ipcRenderer.invoke('mmd:pick-music-files'),
