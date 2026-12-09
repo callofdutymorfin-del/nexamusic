@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioEngine } from './audio/AudioEngine';
 import {
   clampEqGain,
@@ -181,7 +181,6 @@ export default function App() {
   );
   const [isMuted, setIsMuted] = useState<boolean>(false);
 
-  // 10-band real Web Audio EQ state (honors persistEqSettings preference)
   const [eqOpen, setEqOpen] = useState<boolean>(false);
   const [eqEnabled, setEqEnabled] = useState<boolean>(() =>
     settings.persistEqSettings ? (persisted.eqEnabled ?? true) : true
@@ -193,7 +192,6 @@ export default function App() {
   );
   const activeEqPresetId = detectMatchingPresetId(eqBands);
 
-  // Audio output devices
   const [outputDevices, setOutputDevices] = useState<AudioOutputDeviceInfo[]>([
     {
       deviceId: 'default',
@@ -205,7 +203,6 @@ export default function App() {
   const [isSinkSelectionSupported, setIsSinkSelectionSupported] =
     useState<boolean>(false);
 
-  // Window Modes (Phase 4) + Navigation & Library sub-state
   const [windowMode, setWindowMode] = useState<WindowMode>('full');
   const [activeNav, setActiveNav] = useState<NavSection>('home');
   const [libraryTab, setLibraryTab] = useState<LibraryTab>('all');
@@ -219,7 +216,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isZenMode, setIsZenMode] = useState<boolean>(false);
 
-  // Import local music modal state
   const [importOpen, setImportOpen] = useState<boolean>(false);
   const [isImporting, setIsImporting] = useState<boolean>(false);
   const [lastImportMessage, setLastImportMessage] = useState<string | null>(
@@ -230,7 +226,6 @@ export default function App() {
     loadUserProfile()
   );
 
-  // Apply user's preferred Default Fallback Artwork theme live to tracks without embedded/custom cover art
   const tracks = useMemo(() => {
     if (settings.fallbackArtworkTheme === 'auto') return rawTracks;
     return rawTracks.map((track) => {
@@ -251,7 +246,6 @@ export default function App() {
     [rawTracks]
   );
 
-  // Sync UI accent to active track palette or signature MMD Pulse emerald
   const signaturePalette = SAMPLE_TRACKS[0].palette;
   const activeAccent = settings.dynamicAccent
     ? currentTrack.palette.accent
@@ -266,14 +260,50 @@ export default function App() {
   const desktopBridge = useMemo(() => getDesktopBridge(), []);
   const isFloatingMode = windowMode === 'mini' || windowMode === 'island';
 
-  // Keep html/body transparent in Mini & Island modes so no rectangular box appears
+  // Smooth native window drag handler for Mini Player mode
+  const handleMiniWindowDragStart = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
+      if (!desktopBridge.isElectron || e.button !== 0) return;
+      if ((e.target as HTMLElement).closest('button, input, a, [role="slider"]')) {
+        return;
+      }
+      let lastX = e.screenX;
+      let lastY = e.screenY;
+
+      const onMove = (ev: PointerEvent) => {
+        const dx = ev.screenX - lastX;
+        const dy = ev.screenY - lastY;
+        if (dx !== 0 || dy !== 0) {
+          lastX = ev.screenX;
+          lastY = ev.screenY;
+          const api = (
+            window as unknown as {
+              nexaElectron?: {
+                moveWindowBy?: (x: number, y: number) => Promise<void>;
+              };
+            }
+          ).nexaElectron;
+          void api?.moveWindowBy?.(dx, dy);
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    },
+    [desktopBridge.isElectron]
+  );
+
   useEffect(() => {
     const bg = isFloatingMode && desktopBridge.isElectron ? 'transparent' : '#070b10';
     document.documentElement.style.background = bg;
     document.body.style.background = bg;
   }, [isFloatingMode, desktopBridge.isElectron]);
 
-  // Apply Glass Blur Intensity live in real time across the entire interface via CSS custom property
   useEffect(() => {
     const blurPx = computeGlassBlurPx(settings.glassBlurIntensity);
     document.documentElement.style.setProperty(
@@ -282,7 +312,6 @@ export default function App() {
     );
   }, [settings.glassBlurIntensity]);
 
-  // Sync window mode, always-on-top, startup, and tray state with Electron desktop bridge (no-op in web preview)
   useEffect(() => {
     void desktopBridge.applyWindowMode(windowMode, {
       alwaysOnTop: settings.alwaysOnTopMini,
@@ -317,7 +346,6 @@ export default function App() {
     windowMode,
   ]);
 
-  // Keep native browser Fullscreen API synced with windowMode === 'fullscreen'
   const enterFullscreenMode = useCallback(() => {
     setIsZenMode(false);
     setWindowMode('fullscreen');
@@ -326,9 +354,7 @@ export default function App() {
       !document.fullscreenElement &&
       typeof document.documentElement.requestFullscreen === 'function'
     ) {
-      document.documentElement.requestFullscreen().catch(() => {
-        // Gracefully fall back to in-viewport cinematic fullscreen if blocked by iframe/browser policy
-      });
+      document.documentElement.requestFullscreen().catch(() => {});
     }
   }, []);
 
@@ -373,7 +399,6 @@ export default function App() {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, []);
 
-  // Refs to keep AudioEngine callbacks reading fresh state without re-creating the engine
   const engineRef = useRef<AudioEngine | null>(null);
   const stateRef = useRef({
     tracks,
@@ -383,7 +408,6 @@ export default function App() {
   });
   stateRef.current = { tracks, trackIndex, repeatMode, shuffle };
 
-  // Hydrate persisted local tracks (audio Blobs) & custom cover overrides from IndexedDB on load
   useEffect(() => {
     let cancelled = false;
 
@@ -406,7 +430,6 @@ export default function App() {
     };
   }, []);
 
-  // Mount real Web Audio API Engine once — never unmounts across any view or window mode change
   useEffect(() => {
     const engine = new AudioEngine({
       onTimeUpdate: (time) => {
@@ -473,13 +496,11 @@ export default function App() {
     engine.setEqEnabled(eqEnabled);
     setIsSinkSelectionSupported(engine.isSinkSelectionSupported());
 
-    // Preload initial built-in synthesized track at its starting offset
     engine.loadTrack(SAMPLE_TRACKS[0], {
       autoplay: false,
       startTime: SAMPLE_TRACKS[0].initialTime ?? 0,
     });
 
-    // Enumerate initial audio output devices
     void engine.enumerateOutputDevices().then((devices) => {
       setOutputDevices(devices);
       if (devices.length > 0) {
@@ -494,7 +515,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync volume & mute to AudioEngine GainNode
   useEffect(() => {
     engineRef.current?.setVolume(volume);
   }, [volume]);
@@ -503,7 +523,6 @@ export default function App() {
     engineRef.current?.setMuted(isMuted);
   }, [isMuted]);
 
-  // Sync 10-band EQ gains & bypass toggle to AudioEngine BiquadFilterNode chain
   useEffect(() => {
     engineRef.current?.setEqBands(eqBands);
   }, [eqBands]);
@@ -512,7 +531,6 @@ export default function App() {
     engineRef.current?.setEqEnabled(eqEnabled);
   }, [eqEnabled]);
 
-  // Persist user playlists, liked songs, recently played, EQ (if enabled), and settings
   useEffect(() => {
     try {
       const payload: PersistedState = {
@@ -650,7 +668,6 @@ export default function App() {
     [switchToTrackIndex]
   );
 
-  // Playlist CRUD handlers
   const handleCreatePlaylist = useCallback((name: string): Playlist | null => {
     let createdRef: Playlist | null = null;
     setPlaylists((prev) => {
@@ -697,7 +714,6 @@ export default function App() {
     []
   );
 
-  // EQ handlers
   const handleSelectEqPreset = useCallback((presetId: string) => {
     const preset = TEN_BAND_EQ_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
@@ -716,7 +732,6 @@ export default function App() {
     setEqBands([...FLAT_EQ_BANDS]);
   }, []);
 
-  // Device handlers
   const handleRefreshDevices = useCallback(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -730,7 +745,6 @@ export default function App() {
     void engineRef.current?.setOutputDevice(deviceId);
   }, []);
 
-  // Local Music Import with IndexedDB persistence
   const handleImportFiles = useCallback(async (fileList: FileList | File[]) => {
     setIsImporting(true);
     setLastImportMessage(null);
@@ -777,7 +791,6 @@ export default function App() {
     }
   }, []);
 
-  // Auto-import & play audio files opened via Windows "Open With" or double-click
   useEffect(() => {
     const nexaApi = (
       window as unknown as {
@@ -934,7 +947,6 @@ export default function App() {
     setSelectedPlaylistId(null);
   }, []);
 
-  // Keyboard playback shortcuts (ignoring inputs)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -978,7 +990,6 @@ export default function App() {
     handleTogglePlay,
   ]);
 
-  // Subscribe to native Electron Global Media Keys & System Tray context menu commands
   useEffect(() => {
     return desktopBridge.subscribeMediaCommands(
       (command: DesktopMediaCommand) => {
@@ -1034,18 +1045,10 @@ export default function App() {
       data-window-mode={windowMode}
       data-desktop-runtime={desktopBridge.runtimeName}
     >
-      {/* Top draggable titlebar strip for frameless Windows desktop movement */}
+      {/* Top draggable titlebar strip for frameless Windows desktop movement (Full mode only) */}
       {windowMode === 'full' && (
         <div
           className="fixed top-0 right-0 left-0 z-20 h-12"
-          style={{ ['WebkitAppRegion' as string]: 'drag' }}
-        />
-      )}
-
-      {/* Subtle top drag handle for Mini Player & Dynamic Island */}
-      {isFloatingMode && (
-        <div
-          className="fixed top-0 right-10 left-10 z-40 h-3 cursor-grab"
           style={{ ['WebkitAppRegion' as string]: 'drag' }}
         />
       )}
@@ -1061,7 +1064,6 @@ export default function App() {
         />
       )}
 
-      {/* Narrow Glass Left Sidebar (hidden in Mini, Island, and Fullscreen modes) */}
       {showSidebar && (
         <Sidebar
           activeNav={activeNav === 'settings' ? 'home' : activeNav}
@@ -1077,7 +1079,6 @@ export default function App() {
         />
       )}
 
-      {/* Mobile Top-Left Brand Mark (Full mode only) */}
       {showSidebar && (
         <div className="fixed top-4 left-4 z-30 flex items-center gap-2.5 md:hidden">
           <button
@@ -1096,7 +1097,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Subtle Desktop Top-Left Brand Signature (aligned with Top-Right Window Controls) */}
       {showTopRightChrome && (
         <div
           data-testid="brand-signature"
@@ -1132,7 +1132,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Top-Right Floating Minimal Controls (only in Full mode) */}
       {showTopRightChrome && (
         <TopRightControls
           accentColor={activeAccent}
@@ -1260,7 +1259,8 @@ export default function App() {
       ) : windowMode === 'mini' ? (
         /* === MODE 2: COMPACT MINI PLAYER === */
         <main
-          className={`relative z-10 flex h-full w-full flex-1 flex-col items-center justify-center ${
+          onPointerDown={handleMiniWindowDragStart}
+          className={`relative z-10 flex h-full w-full flex-1 cursor-grab flex-col items-center justify-center active:cursor-grabbing ${
             desktopBridge.isElectron ? 'p-0' : 'p-6'
           }`}
         >
@@ -1446,7 +1446,6 @@ export default function App() {
         </main>
       )}
 
-      {/* Glassmorphic 10-Band Equalizer Modal (never interrupts playback in any mode) */}
       <EqualizerPanel
         isOpen={eqOpen}
         accentColor={activeAccent}
@@ -1461,7 +1460,6 @@ export default function App() {
         onClose={() => setEqOpen(false)}
       />
 
-      {/* Glassmorphic Local Music Import Modal */}
       <ImportMusicModal
         isOpen={importOpen}
         accentColor={activeAccent}
